@@ -1,20 +1,19 @@
 # endpoint4k
 
-`endpoint4k` 是面向 [Ktor](https://ktor.io/) 的类型安全路由库。它让服务器与客户端共享 API 定义，简化 Web 应用开发，减少 API 不一致导致的运行时错误。
+`endpoint4k` 是 Kotlin 类型安全端点库。Ktor 和 http4k 提供客户端调用和服务器路由辅助方法，OkHttp 提供客户端调用辅助方法。服务器与客户端可以共享同一套 API 定义。
 
 ## 功能
 
-- **类型安全**：在编译期发现路由错误。
-- **代码共享**：在 Ktor 服务器与客户端之间共享 API 定义。
+- **类型安全**：在编译期检查调用的参数、请求体和返回类型。
 - **语法简洁**：利用 Kotlin 扩展函数和 `invoke` 运算符等特性，提供清楚且富有表达力的 API。
 - **支持全面**：支持路径参数、查询参数、请求体及常见 HTTP 方法（GET、POST、PUT、PATCH、DELETE）。
 
 ## 安装
 
-将以下依赖添加到模块的 `build.gradle.kts`：
+在 Gradle 中配置 `mavenCentral()`，再将共享端点定义和所用适配器的依赖添加到各自模块的 `build.gradle.kts`。
 
 ```kotlin
-val endpoint4kVersion = "1.1.0"
+val endpoint4kVersion = "0.0.1-alpha2"
 // common
 implementation("io.github.storytellerf:endpoint4k-common:$endpoint4kVersion")
 
@@ -25,9 +24,11 @@ implementation("io.github.storytellerf:endpoint4k-ktor-server:$endpoint4kVersion
 implementation("io.github.storytellerf:endpoint4k-ktor-client:$endpoint4kVersion")
 ```
 
+OkHttp 客户端使用 `endpoint4k-okhttp-client`，http4k 客户端和服务器分别使用 `endpoint4k-http4k-client` 和 `endpoint4k-http4k-server`。这些坐标的 group 均为 `io.github.storytellerf`，版本与共享模块一致。
+
 ## 使用示例
 
-以下完整示例展示如何定义 API、在服务器实现并从客户端调用。
+以下 Ktor JVM 示例使用 Kotlin 序列化插件处理共享数据类，并在调用端点辅助方法的模块中启用 `-Xcontext-parameters`。服务端应用需要 Ktor 引擎和 `ktor-server-content-negotiation`，客户端使用 `ktor-client-cio` 和 `ktor-client-content-negotiation`，两端均添加 `ktor-serialization-kotlinx-json`。示例所用的 endpoint4k 版本发布时使用 Ktor 3.4.0。
 
 ### 1. 定义共享 API
 
@@ -53,7 +54,7 @@ data class CreateUserRequest(val name: String) // For the request body
 // --- API Definition ---
 object UserApi {
     // GET /users/{id}?name=...
-    val getUser = safeEndpoinkWithQueryAndPath<User, UserQuery, UserPath>("/users/{id}")
+    val getUser = safeEndpointWithQueryAndPath<User, UserQuery, UserPath>("/users/{id}")
 
     // POST /users
     val createUser = mutationEndpoint<User, CreateUserRequest>("/users")
@@ -62,16 +63,23 @@ object UserApi {
 
 ### 2. 服务器实现
 
-在 Ktor 服务器中，使用 `invoke` 运算符实现定义好的 API。
+在监听 `localhost:8080` 的 Ktor 应用中调用 `configureRouting()`，配置 JSON 内容协商并通过 `invoke` 绑定路由。
 
 ```kotlin
-import io.ktor.server.application.*
-import io.ktor.server.response.*
-import io.ktor.server.routing.*
-import com.storyteller_f.endpoint4k.ktor.server.invoke // Import endpoint4k's server-side extensions
+import com.storyteller_f.endpoint4k.ktor.server.invoke
 import com.storyteller_f.endpoint4k.ktor.server.receiveBody
+import io.ktor.http.HttpStatusCode
+import io.ktor.serialization.kotlinx.json.json
+import io.ktor.server.application.*
+import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.server.response.respond
+import io.ktor.server.routing.routing
 
 fun Application.configureRouting() {
+    install(ContentNegotiation) {
+        json()
+    }
+
     routing {
         // Implement GET /users/{id}?name=...
         UserApi.getUser.invoke({ result ->
@@ -100,7 +108,7 @@ fun Application.configureRouting() {
         }) { api ->
             // Business logic
             runCatching {
-                val request = with(api) { receiveBody<CreateUserRequest>() }
+                val request: CreateUserRequest = with(api) { receiveBody() }
                 // Example: create a new user
                 User(id = System.currentTimeMillis(), name = request.name)
             }
@@ -111,33 +119,42 @@ fun Application.configureRouting() {
 
 ### 3. 客户端调用
 
-在 Ktor 客户端中，同样使用 `invoke` 运算符安全地调用 API。
+通过 `with(client)` 为客户端调用提供所需的 `HttpClient` 上下文，并为 POST 请求设置 JSON 内容类型。
 
 ```kotlin
-import io.ktor.client.*
 import com.storyteller_f.endpoint4k.ktor.client.invoke
+import com.storyteller_f.endpoint4k.ktor.client.json as jsonRequest
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.cio.CIO
+import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.client.plugins.defaultRequest
+import io.ktor.client.request.*
+import io.ktor.serialization.kotlinx.json.json
 
 suspend fun main() {
-    val client = HttpClient {
-        // ... client configuration, e.g., JSON serialization
+    val client = HttpClient(CIO) {
+        defaultRequest {
+            url("http://localhost:8080")
+        }
+        install(ContentNegotiation) {
+            json()
+        }
     }
 
-    // Call GET /users/123?name=John
-    val user = UserApi.getUser.invoke(
-        query = UserQuery("John"),
-        path = UserPath(123L)
-    )
-    println("Fetched User: $user")
+    try {
+        with(client) {
+            val user = UserApi.getUser.invoke(UserQuery("John"), UserPath(123L))
+            println("Fetched User: $user")
 
-    // Call POST /users
-    val newUser = UserApi.createUser.invoke(
-        body = CreateUserRequest("Jane Doe")
-    ) {
-        // You can add extra request configuration here
-        contentType(ContentType.Application.Json)
+            val newUser = UserApi.createUser.invoke(CreateUserRequest("Jane Doe"), jsonRequest())
+            println("Created User: $newUser")
+        }
+    } finally {
+        client.close()
     }
-    println("Created User: $newUser")
 }
 ```
 
-这样，`endpoint4k` 能确保服务器与客户端在参数、路径和返回类型上的 API 调用一致且类型安全。
+客户端先请求 `GET /users/123?name=John`，然后调用 `POST /users`。两次调用都将 JSON 响应解析为 `User`。
+
+仓库构建、测试和发布流程见[开发指南](DEVELOPMENT.md)。
