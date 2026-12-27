@@ -69,9 +69,9 @@ Windows CMD 将上述筛选参数的单引号替换为双引号。
 
 ## CI Gradle 缓存
 
-[Test 工作流](.github/workflows/test.yml) 针对 main 和面向 main 的 pull request 中的相关变更运行 `./gradlew check`，也支持手动触发。Test 和 Publish 均使用 `gradle/actions/setup-gradle` 的 `enhanced` 缓存及仓库中的 Wrapper，Java setup 安装 JDK 21。main 上的 Test 可写缓存，其他 Test 运行和 Publish 只读恢复。
+[Test 工作流](.github/workflows/test.yml) 针对 main 和面向 main 的 pull request 中的相关变更运行 `./gradlew check`，也支持手动触发。Test 与 Publish 均使用仓库 Wrapper 和 JDK 21。只有 main 推送的 Test 可以写入 `gradle/actions/setup-gradle` 的 `enhanced` 缓存，PR 与手动运行只读恢复。Publish 从标签构建，关闭 Actions 缓存。
 
-验证缓存复用时，在对应提交上比较 main 的冷运行、热运行和新 PR 的 Test 运行。检查 setup-gradle 作业摘要和日志中的保存结果、恢复结果及回退命中，记录 `check` 耗时、作业总时长和恢复成功率。将缓存开销计入 main runner 分钟，和 PR 节省的时间一并评估。通过下一次正常发布确认 Publish 的恢复、签名和上传。缓存验证使用 Test，无需创建 GitHub Release 或提供发布凭据。历史评估及测量记录见 [issue #13](https://github.com/storytellerF/endpoint4k/issues/13)。
+验证缓存复用时，在对应提交上比较 main 的冷运行、热运行和新 PR 的 Test 运行。检查 setup-gradle 作业摘要和日志中的保存结果、恢复结果及回退命中，记录 `check` 耗时、作业总时长和恢复成功率。将缓存开销计入 main runner 分钟，和 PR 节省的时间一并评估。通过下一次正常发布确认 Publish 在不恢复缓存的情况下完成签名和上传。缓存验证使用 Test，无需创建 GitHub Release 或提供发布凭据。历史评估及测量记录见 [issue #13](https://github.com/storytellerF/endpoint4k/issues/13)。
 
 ## Maven 发布
 
